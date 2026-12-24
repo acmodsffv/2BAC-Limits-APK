@@ -1,8 +1,10 @@
 package com.ayoub.baclimits.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +59,10 @@ import com.ayoub.baclimits.data.StrategyTool
 import com.ayoub.baclimits.ui.BacLimitsUiState
 import com.ayoub.baclimits.ui.ExamHubTab
 import com.ayoub.baclimits.ui.ExamUiState
+import com.ayoub.baclimits.ui.components.ArabicToolGuide
 import com.ayoub.baclimits.ui.components.KaTeXFormulaView
+import com.ayoub.baclimits.ui.components.ToolHelpDialog
+import com.ayoub.baclimits.ui.components.ToolLongPressHint
 import com.ayoub.baclimits.ui.i18n.AppStrings
 import com.ayoub.baclimits.ui.theme.OledColors
 
@@ -387,6 +392,7 @@ private fun ExamRunnerView(
     }
     val isLast = idx >= paper.items.size - 1
     val answered = exam.lastAnswerCorrect != null
+    var helpTool by remember { mutableStateOf<StrategyTool?>(null) }
 
     Column(
         modifier = Modifier
@@ -489,8 +495,10 @@ private fun ExamRunnerView(
             ToolGridForExam(
                 tools = tools,
                 selectedTools = exam.selectedTools,
-                onToggleTool = onToggleTool
+                onToggleTool = onToggleTool,
+                onToolLongClick = { helpTool = it }
             )
+            ToolLongPressHint()
 
             Button(
                 onClick = onSubmitAnswer,
@@ -589,13 +597,23 @@ private fun ExamRunnerView(
         )
         Spacer(modifier = Modifier.height(10.dp))
     }
+
+    val activeHelpTool = helpTool
+    if (activeHelpTool != null) {
+        val help = ArabicToolGuide.forId(activeHelpTool.id)
+        if (help != null) {
+            ToolHelpDialog(tool = activeHelpTool, help = help, onDismiss = { helpTool = null })
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolGridForExam(
     tools: List<StrategyTool>,
     selectedTools: List<String>,
-    onToggleTool: (String) -> Unit
+    onToggleTool: (String) -> Unit,
+    onToolLongClick: (StrategyTool) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         tools.chunked(2).forEach { rowTools ->
@@ -611,7 +629,10 @@ private fun ToolGridForExam(
                         modifier = Modifier
                             .weight(1f)
                             .height(54.dp)
-                            .clickable { onToggleTool(tool.id) },
+                            .combinedClickable(
+                                onClick = { onToggleTool(tool.id) },
+                                onLongClick = { onToolLongClick(tool) }
+                            ),
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) accent.copy(alpha = 0.20f) else OledColors.Surface,
                         border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accent else OledColors.BorderStrong)

@@ -5,8 +5,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,9 +88,12 @@ import com.ayoub.baclimits.data.StrategyBlueprint
 import com.ayoub.baclimits.data.StrategyTool
 import com.ayoub.baclimits.ui.BacLimitsUiState
 import com.ayoub.baclimits.ui.PracticeMode
+import com.ayoub.baclimits.ui.components.ArabicToolGuide
 import com.ayoub.baclimits.ui.components.KaTeXFormulaView
 import com.ayoub.baclimits.ui.components.KaTeXProseView
 import com.ayoub.baclimits.ui.components.KaTeXStepsView
+import com.ayoub.baclimits.ui.components.ToolHelpDialog
+import com.ayoub.baclimits.ui.components.ToolLongPressHint
 import com.ayoub.baclimits.ui.i18n.AppStrings
 import com.ayoub.baclimits.ui.theme.OledColors
 import java.util.Locale
@@ -142,6 +147,7 @@ fun PracticeScreen(
     val clipboard = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     var formulaOverflows by remember(ui.exercise?.seed) { mutableStateOf(false) }
+    var helpTool by remember { mutableStateOf<StrategyTool?>(null) }
 
     val ex = ui.exercise
     val isRtl = false
@@ -221,7 +227,8 @@ fun PracticeScreen(
                 onStartBlitz = onStartBlitz,
                 onToggleTool = onToggleTool,
                 onClearBlitzTools = onClearBlitzTools,
-                onSubmitBlitz = onSubmitStrategy
+                onSubmitBlitz = onSubmitStrategy,
+                onToolLongClick = { helpTool = it }
             )
             Spacer(modifier = Modifier.height(6.dp))
         } else {
@@ -700,12 +707,17 @@ fun PracticeScreen(
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onToggleTool(tool.id)
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                helpTool = tool
                                             }
                                         )
                                     }
                                     repeat(columns - rowTools.size) { Spacer(modifier = Modifier.weight(1f)) }
                                 }
                             }
+                            ToolLongPressHint()
                         }
 
                         if (ui.practiceMode == PracticeMode.Plan) {
@@ -854,6 +866,14 @@ fun PracticeScreen(
         } // end else (Plan / Chain)
         Spacer(modifier = Modifier.height(6.dp))
     }
+
+    val activeHelpTool = helpTool
+    if (activeHelpTool != null) {
+        val help = ArabicToolGuide.forId(activeHelpTool.id)
+        if (help != null) {
+            ToolHelpDialog(tool = activeHelpTool, help = help, onDismiss = { helpTool = null })
+        }
+    }
 }
 
 @Composable
@@ -864,7 +884,8 @@ private fun BlitzArenaView(
     onStartBlitz: () -> Unit,
     onToggleTool: (String) -> Unit,
     onClearBlitzTools: () -> Unit,
-    onSubmitBlitz: () -> Unit
+    onSubmitBlitz: () -> Unit,
+    onToolLongClick: (StrategyTool) -> Unit
 ) {
     val bz = ui.blitz
     val haptic = LocalHapticFeedback.current
@@ -1000,6 +1021,10 @@ private fun BlitzArenaView(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onToggleTool(tool.id)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToolLongClick(tool)
                                     }
                                 )
                             }
@@ -1007,6 +1032,7 @@ private fun BlitzArenaView(
                         }
                     }
                 }
+                ToolLongPressHint()
                 Button(
                     onClick = onSubmitBlitz,
                     enabled = bz.selectedTools.isNotEmpty(),
@@ -1088,12 +1114,13 @@ private fun OrderedPlanBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StrategyToolTile(tool: StrategyTool, lang: String, orderNumber: Int?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun StrategyToolTile(tool: StrategyTool, lang: String, orderNumber: Int?, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
     val accent = parseAccentColor(tool.colorHex)
     val selected = orderNumber != null
     Surface(
-        modifier = modifier.height(66.dp).clickable { onClick() },
+        modifier = modifier.height(66.dp).combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(13.dp),
         color = if (selected) accent.copy(alpha = 0.20f) else OledColors.Surface,
         border = BorderStroke(if (selected) 1.6.dp else 1.dp, if (selected) accent else OledColors.BorderStrong)

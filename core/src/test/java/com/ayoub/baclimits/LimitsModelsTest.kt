@@ -4,6 +4,7 @@ import com.ayoub.baclimits.data.CurriculumCatalog
 import com.ayoub.baclimits.data.HistoryEntry
 import com.ayoub.baclimits.data.LimitsJsonParser
 import com.ayoub.baclimits.data.StudentDatabase
+import com.ayoub.baclimits.ui.components.ArabicToolGuide
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -26,6 +27,19 @@ class LimitsModelsTest {
         val tools = CurriculumCatalog.defaultToolCatalog()
         assertEquals(12, tools["limits"]?.size)
         assertEquals(8, tools["sequences"]?.size)
+    }
+
+    @Test
+    fun `every strategy tool has an Arabic long-press explanation`() {
+        val tools = CurriculumCatalog.defaultToolCatalog().values.flatten()
+        assertEquals(20, tools.size)
+        tools.forEach { tool ->
+            val help = ArabicToolGuide.forId(tool.id)
+            assertNotNull("Missing Arabic help for ${tool.id}", help)
+            assertTrue(help!!.arabicName.isNotBlank())
+            assertTrue(help.what.isNotBlank())
+            assertTrue(help.whenToUse.isNotBlank())
+        }
     }
 
     @Test
