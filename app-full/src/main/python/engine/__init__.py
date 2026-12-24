@@ -37,8 +37,21 @@ from .strategy import (
     grade_strategy_answer,
 )
 from .verifier import GradeResult, grade_student_answer, verify_limit_cas
+from .exam import EXAM_MODES, build_exam_paper, summarize_exam
+from .review import build_autopsy, build_review_plan
+from .insights import XP_PER_LEVEL, build_insights
+from .formulas import FORMULA_SHEET, get_formula_sheet
 
 __all__ = [
+    "EXAM_MODES",
+    "FORMULA_SHEET",
+    "XP_PER_LEVEL",
+    "build_autopsy",
+    "build_exam_paper",
+    "build_insights",
+    "build_review_plan",
+    "get_formula_sheet",
+    "summarize_exam",
     "ALL_TOOLS_BY_ID",
     "AdaptivePlan",
     "AnswerKind",

@@ -10,9 +10,9 @@ android {
 
     defaultConfig {
         val propVersionName = (project.findProperty("versionName") as String?)
-            ?.takeIf { it.isNotBlank() } ?: "1.1.0"
+            ?.takeIf { it.isNotBlank() } ?: "3.0.0"
         val propVersionCode = (project.findProperty("versionCode") as String?)
-            ?.toIntOrNull() ?: 4
+            ?.toIntOrNull() ?: 30
 
         val customAppId = (project.findProperty("applicationId") as String?)?.takeIf { it.isNotBlank() }
         applicationId = customAppId ?: "com.ayoub.baclimits.full"

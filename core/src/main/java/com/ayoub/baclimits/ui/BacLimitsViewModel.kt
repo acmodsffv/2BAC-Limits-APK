@@ -6,8 +6,15 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import com.ayoub.baclimits.data.CurriculumCatalog
+import com.ayoub.baclimits.data.ExamAnswer
+import com.ayoub.baclimits.data.ExamPaper
+import com.ayoub.baclimits.data.ExamSummary
 import com.ayoub.baclimits.data.ExerciseData
 import com.ayoub.baclimits.data.FluencyRating
+import com.ayoub.baclimits.data.FormulaItem
+import com.ayoub.baclimits.data.Insights
+import com.ayoub.baclimits.data.MistakeAutopsy
+import com.ayoub.baclimits.data.ReviewPlan
 import com.ayoub.baclimits.data.LimitsRepository
 import com.ayoub.baclimits.data.LocalizedMessage
 import com.ayoub.baclimits.data.OfflineLimitsEngineHolder
@@ -23,15 +30,50 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.Executors
 
 enum class MainTab {
     Practice,
     Lab,
+    Exam,
     Progress,
     History,
     Settings
 }
+
+enum class ExamHubTab {
+    Exams,      // Bac Blanc / Daily Challenge / Weakness Drill
+    Review,     // Smart spaced-repetition review queue + mistake autopsy
+    Formulas,   // Offline KaTeX formula sheet
+    Insights    // XP, level, rank, achievements
+}
+
+data class ExamUiState(
+    val hubTab: ExamHubTab = ExamHubTab.Exams,
+    val paper: ExamPaper? = null,
+    val isLoadingPaper: Boolean = false,
+    val currentIndex: Int = 0,
+    val selectedTools: List<String> = emptyList(),
+    val answers: Map<Int, ExamAnswer> = emptyMap(),
+    val lastGrade: StrategyGradeResult? = null,
+    val lastAnswerCorrect: Boolean? = null,
+    val remainingSec: Int = 0,
+    val isFinishing: Boolean = false,
+    val isFinished: Boolean = false,
+    val summary: ExamSummary? = null,
+    val error: String? = null,
+    val reviewPlan: ReviewPlan? = null,
+    val autopsy: MistakeAutopsy? = null,
+    val insights: Insights? = null,
+    val formulas: List<FormulaItem> = emptyList(),
+    val hubLoading: Boolean = false,
+    val dailyDoneToday: Boolean = false,
+    val dailyStreak: Int = 0,
+    val bestExamScore: Double? = null,
+    val resultTimeSec: Double = 0.0
+)
 
 data class LabUiState(
     val technique: String = "poly_factor",
@@ -112,6 +154,8 @@ data class BacLimitsUiState(
     val chainWrongCount: Int = 0,
     // Blitz 60s state
     val blitz: BlitzState = BlitzState(),
+    // v3.0 Bac Arena (exam, review, formulas, insights)
+    val exam: ExamUiState = ExamUiState(),
     // Free Sandbox Lab state (zero timer, zero score, zero Focus Lock)
     val lab: LabUiState = LabUiState(),
     val showLabSeedDialog: Boolean = false,
@@ -155,6 +199,22 @@ class BacLimitsViewModel(application: Application) : AndroidViewModel(applicatio
     private var timerBaseElapsedSec: Double = 0.0
     private var timerAnchorMs: Long? = null
     private var blitzEndMs: Long = 0L
+    private var examDeadlineMs: Long = 0L
+
+    private val examTickRunnable = object : Runnable {
+        override fun run() {
+            val exUi = _uiState.value.exam
+            val paper = exUi.paper ?: return
+            if (exUi.isFinished || exUi.isFinishing) return
+            val rem = ((examDeadlineMs - SystemClock.elapsedRealtime()) / 1000L).toInt().coerceAtLeast(0)
+            _uiState.update { it.copy(exam = it.exam.copy(remainingSec = rem)) }
+            if (rem <= 0) {
+                finishExam()
+            } else {
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+    }
 
     private val timerTickRunnable = object : Runnable {
         override fun run() {
@@ -357,6 +417,9 @@ class BacLimitsViewModel(application: Application) : AndroidViewModel(applicatio
             refreshStatsSilently()
         } else if (tab == MainTab.Lab && _uiState.value.lab.currentState == null && !_uiState.value.lab.isBusy) {
             loadLabSession(seed = null)
+        } else if (tab == MainTab.Exam) {
+            val ex = _uiState.value.exam
+            if (ex.insights == null || ex.reviewPlan == null || ex.formulas.isEmpty()) refreshExamHub()
         }
     }
 
@@ -1098,9 +1161,354 @@ class BacLimitsViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // ==================== v3.0 BAC ARENA: EXAM, REVIEW, FORMULAS, INSIGHTS ====================
+
+    private fun todayUtc(): String {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+        return fmt.format(java.util.Date())
+    }
+
+    fun selectExamHubTab(tab: ExamHubTab) {
+        _uiState.update { it.copy(exam = it.exam.copy(hubTab = tab)) }
+        val ex = _uiState.value.exam
+        if (tab != ExamHubTab.Exams && (ex.insights == null || ex.reviewPlan == null || ex.formulas.isEmpty())) {
+            refreshExamHub()
+        }
+    }
+
+    fun refreshExamHub() {
+        if (_uiState.value.exam.hubLoading) return
+        val st = _uiState.value
+        val chapter = st.selectedChapter
+        _uiState.update { it.copy(exam = it.exam.copy(hubLoading = true, error = null)) }
+        ioExecutor.execute {
+            try {
+                val engine = OfflineLimitsEngineHolder.get()
+                val ctx = db.getAdaptiveContext(st.username)
+                val freshStats = repo.stats(st.username)
+
+                val tcJson = JSONArray()
+                freshStats.toolConfusions.forEach {
+                    tcJson.put(
+                        JSONObject()
+                            .put("expected_tool", it.expectedTool)
+                            .put("chosen_tool", it.chosenTool)
+                            .put("hits", it.hits)
+                    )
+                }
+                val ocJson = JSONArray()
+                freshStats.orderConfusions.forEach {
+                    ocJson.put(
+                        JSONObject()
+                            .put("first_tool", it.firstTool)
+                            .put("second_tool", it.secondTool)
+                            .put("hits", it.hits)
+                    )
+                }
+
+                val rdLim = freshStats.readinessLimits
+                val rdLimJson = if (rdLim != null) {
+                    JSONObject()
+                        .put("verdict_code", rdLim.verdictCode)
+                        .put("trap_attempts", rdLim.trapAttempts)
+                        .put("trap_immunity_pct", rdLim.trapImmunityPct)
+                        .toString()
+                } else null
+                val rdSeq = freshStats.readinessSequences
+                val rdSeqJson = if (rdSeq != null) {
+                    JSONObject()
+                        .put("verdict_code", rdSeq.verdictCode)
+                        .put("trap_attempts", rdSeq.trapAttempts)
+                        .put("trap_immunity_pct", rdSeq.trapImmunityPct)
+                        .toString()
+                } else null
+
+                val plan = engine.getReviewPlan(chapter, ctx.masteryJson, ctx.subPatternJson, ctx.recentHistoryJson)
+                val autopsy = engine.getAutopsy(chapter, ctx.recentHistoryJson, tcJson.toString(), ocJson.toString())
+                val insights = engine.getInsights(
+                    ctx.masteryJson,
+                    ctx.subPatternJson,
+                    ctx.recentHistoryJson,
+                    freshStats.totalSolved,
+                    if (freshStats.totalAttempted > 0) freshStats.totalAttempted else freshStats.totalSolved,
+                    freshStats.currentStreak,
+                    freshStats.bestStreak,
+                    repo.getDailyDoneCount(),
+                    repo.getDailyStreak(),
+                    rdLimJson,
+                    rdSeqJson
+                )
+                val formulas = engine.getFormulaSheet()
+                val dailyDone = repo.getDailyLastDate() == todayUtc()
+                val best = repo.getBestExamScore()
+                mainHandler.post {
+                    _uiState.update { state ->
+                        state.copy(
+                            stats = freshStats,
+                            exam = state.exam.copy(
+                                reviewPlan = plan,
+                                autopsy = autopsy,
+                                insights = insights,
+                                formulas = formulas,
+                                dailyDoneToday = dailyDone,
+                                dailyStreak = repo.getDailyStreak(),
+                                bestExamScore = best,
+                                hubLoading = false,
+                                error = null
+                            )
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    _uiState.update {
+                        it.copy(exam = it.exam.copy(hubLoading = false, error = t.message ?: "Could not load Bac Arena data"))
+                    }
+                }
+            }
+        }
+    }
+
+    fun startExam(mode: String, chapter: String = _uiState.value.selectedChapter) {
+        val st = _uiState.value
+        if (st.exam.isLoadingPaper) return
+        mainHandler.removeCallbacks(examTickRunnable)
+        val normChap = if (chapter == "sequences") "sequences" else "limits"
+        val dateStr = if (mode == "daily") todayUtc() else null
+        _uiState.update {
+            it.copy(
+                selectedTab = MainTab.Exam,
+                selectedChapter = normChap,
+                exam = it.exam.copy(
+                    hubTab = ExamHubTab.Exams,
+                    paper = null,
+                    summary = null,
+                    answers = emptyMap(),
+                    selectedTools = emptyList(),
+                    lastGrade = null,
+                    lastAnswerCorrect = null,
+                    isFinished = false,
+                    isFinishing = false,
+                    currentIndex = 0,
+                    isLoadingPaper = true,
+                    error = null
+                )
+            )
+        }
+        ioExecutor.execute {
+            try {
+                val engine = OfflineLimitsEngineHolder.get()
+                val ctx = db.getAdaptiveContext(st.username)
+                val paper = engine.generateExam(
+                    mode = mode,
+                    chapter = normChap,
+                    explicitToken = null,
+                    dateStr = dateStr,
+                    masteryJson = ctx.masteryJson,
+                    subPatternJson = ctx.subPatternJson,
+                    recentHistoryJson = ctx.recentHistoryJson
+                )
+                mainHandler.post {
+                    examDeadlineMs = SystemClock.elapsedRealtime() + paper.durationSec * 1000L
+                    _uiState.update {
+                        it.copy(
+                            exam = it.exam.copy(
+                                paper = paper,
+                                isLoadingPaper = false,
+                                remainingSec = paper.durationSec,
+                                currentIndex = 0,
+                                answers = emptyMap(),
+                                selectedTools = emptyList(),
+                                lastGrade = null,
+                                lastAnswerCorrect = null,
+                                isFinished = false,
+                                summary = null,
+                                error = null
+                            )
+                        )
+                    }
+                    mainHandler.postDelayed(examTickRunnable, 500L)
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    _uiState.update {
+                        it.copy(exam = it.exam.copy(isLoadingPaper = false, error = t.message ?: "Could not build exam paper"))
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleExamTool(toolId: String) {
+        val ex = _uiState.value.exam
+        if (ex.paper == null || ex.isFinished || ex.lastAnswerCorrect != null) return
+        _uiState.update { cur ->
+            val list = cur.exam.selectedTools
+            val next = if (toolId in list) list - toolId else list + toolId
+            cur.copy(exam = cur.exam.copy(selectedTools = next))
+        }
+    }
+
+    fun clearExamTools() = _uiState.update { it.copy(exam = it.exam.copy(selectedTools = emptyList())) }
+
+    fun submitExamAnswer() {
+        val st = _uiState.value
+        val ex = st.exam
+        val paper = ex.paper ?: return
+        if (ex.isFinished || ex.isFinishing || ex.lastAnswerCorrect != null) return
+        if (ex.selectedTools.isEmpty()) return
+        val item = paper.items.getOrNull(ex.currentIndex) ?: return
+        val elapsed = (paper.durationSec - ex.remainingSec).coerceAtLeast(0).toDouble()
+        val chosen = ex.selectedTools
+        ioExecutor.execute {
+            val grade = try {
+                OfflineLimitsEngineHolder.get().gradeStrategy(item.seed, chosen)
+            } catch (t: Throwable) {
+                null
+            }
+            mainHandler.post {
+                val g = grade ?: return@post
+                val ok = g.isCorrect
+                val answer = ExamAnswer(index = item.index, isCorrect = ok, elapsedSec = elapsed, solutionViewed = false)
+                _uiState.update { cur ->
+                    cur.copy(
+                        exam = cur.exam.copy(
+                            answers = cur.exam.answers + (item.index to answer),
+                            lastGrade = g,
+                            lastAnswerCorrect = ok
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun nextExamQuestion() {
+        val ex = _uiState.value.exam
+        val paper = ex.paper ?: return
+        if (ex.lastAnswerCorrect == null) return
+        if (ex.currentIndex + 1 >= paper.items.size) {
+            finishExam()
+        } else {
+            _uiState.update {
+                it.copy(
+                    exam = it.exam.copy(
+                        currentIndex = it.exam.currentIndex + 1,
+                        selectedTools = emptyList(),
+                        lastGrade = null,
+                        lastAnswerCorrect = null
+                    )
+                )
+            }
+        }
+    }
+
+    fun finishExam() {
+        val st = _uiState.value
+        val ex = st.exam
+        val paper = ex.paper ?: return
+        if (ex.isFinished || ex.isFinishing) return
+        mainHandler.removeCallbacks(examTickRunnable)
+        _uiState.update { it.copy(exam = it.exam.copy(isFinishing = true)) }
+
+        val itemsJson = JSONArray()
+        paper.items.forEach { item ->
+            itemsJson.put(
+                JSONObject()
+                    .put("index", item.index)
+                    .put("seed", item.seed)
+                    .put("technique", item.technique)
+                    .put("sub_pattern", item.subPattern)
+                    .put("difficulty", item.difficulty)
+                    .put("points", item.points)
+                    .put("answer_latex", item.answerLatex)
+                    .put("full_limit_latex", item.fullLimitLatex)
+            )
+        }
+        val resultsJson = JSONArray()
+        ex.answers.values.sortedBy { it.index }.forEach { a ->
+            resultsJson.put(
+                JSONObject()
+                    .put("index", a.index)
+                    .put("is_correct", a.isCorrect)
+                    .put("elapsed_sec", a.elapsedSec)
+                    .put("solution_viewed", a.solutionViewed)
+            )
+        }
+        val timeSpent = (paper.durationSec - ex.remainingSec).coerceAtLeast(0).toDouble()
+        ioExecutor.execute {
+            try {
+                val engine = OfflineLimitsEngineHolder.get()
+                val summary = engine.summarizeExam(
+                    chapter = paper.chapter,
+                    itemsJson = itemsJson.toString(),
+                    resultsJson = resultsJson.toString(),
+                    examId = paper.examId,
+                    mode = paper.mode
+                )
+                var best = repo.getBestExamScore()
+                if (paper.mode != "daily") {
+                    best = repo.recordExamScore(summary.scoreOutOf20)
+                } else {
+                    repo.recordDailyCompletion(todayUtc())
+                }
+                val dailyDone = repo.getDailyLastDate() == todayUtc()
+                val newBest = best
+                mainHandler.post {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            exam = cur.exam.copy(
+                                summary = summary,
+                                isFinished = true,
+                                isFinishing = false,
+                                lastGrade = null,
+                                lastAnswerCorrect = null,
+                                bestExamScore = newBest,
+                                dailyDoneToday = dailyDone,
+                                dailyStreak = repo.getDailyStreak(),
+                                resultTimeSec = timeSpent
+                            )
+                        )
+                    }
+                    refreshStatsSilently()
+                    refreshExamHub()
+                }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    _uiState.update {
+                        it.copy(exam = it.exam.copy(isFinishing = false, error = t.message ?: "Could not grade exam"))
+                    }
+                }
+            }
+        }
+    }
+
+    fun exitExam() {
+        mainHandler.removeCallbacks(examTickRunnable)
+        _uiState.update {
+            it.copy(
+                exam = it.exam.copy(
+                    paper = null,
+                    summary = null,
+                    answers = emptyMap(),
+                    selectedTools = emptyList(),
+                    lastGrade = null,
+                    lastAnswerCorrect = null,
+                    isFinished = false,
+                    isFinishing = false,
+                    currentIndex = 0,
+                    remainingSec = 0,
+                    error = null
+                )
+            )
+        }
+    }
+
     override fun onCleared() {
         mainHandler.removeCallbacks(timerTickRunnable)
         mainHandler.removeCallbacks(blitzTickRunnable)
+        mainHandler.removeCallbacks(examTickRunnable)
         ioExecutor.shutdownNow()
         super.onCleared()
     }

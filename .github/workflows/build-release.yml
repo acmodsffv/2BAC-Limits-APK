@@ -64,6 +64,10 @@ jobs:
           print("CI Python v2.2 strategy, chain, twin, readiness, CAS sandbox & SymPy smoke checks PASSED!")
           EOF
 
+      - name: Run Python v3.0 Engine Unit Tests (Exam, Review, Insights, Formulas)
+        run: |
+          python3 -m unittest app-full/src/test/python/test_engine_v3.py -v
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -85,7 +89,7 @@ jobs:
               VERSION="${GITHUB_REF_NAME#v}"
             else
               PATCH_NUM=$(( ${{ github.run_number }} ))
-              VERSION="2.2.${PATCH_NUM}"
+              VERSION="3.0.${PATCH_NUM}"
             fi
           fi
           VERSION_CODE=$(( ${{ github.run_number }} + 20 ))
@@ -129,14 +133,18 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.prepare_apk.outputs.tag_name }}
-          name: "2BAC Limits Full v${{ steps.prepare_apk.outputs.version }} (100% Offline • English)"
+          name: "2BAC Limits Full v${{ steps.prepare_apk.outputs.version }} (100% Offline • Bac Arena)"
           body: |
-            ### 2BAC Limits Full — v${{ steps.prepare_apk.outputs.version }} (100% Offline • English • CAS Sandbox)
+            ### 2BAC Limits Full — v${{ steps.prepare_apk.outputs.version }} (100% Offline • English • Bac Arena)
 
             Standalone **Full** edition (zero server, zero internet permission):
-            * **NEW: Interactive SymPy CAS Math Sandbox (`Lab` tab)**: Zero timer, zero score, zero Focus Lock. Pick any technique or difficulty (`L1–L3`), tap any move — **even wrong ones** (wrong factor, wrong conjugate sign, wrong `|x| = +x` at `−∞`) — and watch SymPy transform the expression live! Zero typing: context-sensitive option sheets ask *where* (numerator/denominator/whole) and *which exact factor / conjugate / pivot / substitution / algebra rule*. Includes full `Undo / Redo / Reset` and clickable Transformation History!
-            * **Beginner-Friendly Clarity**: Every mode pill and every Lab button displays a crisp plain-English caption + live Form X-ray badge (`0/0`, `∞/∞`, `∞−∞`, `k/0±`, `Direct ✓`).
-            * **Step-by-Step default** + **100% English (LTR)** + **Blitz 60s** crash fix & mixed pool.
+            * **NEW (v3.0): Bac Arena tab** with four offline tools:
+              * **Exams**: timed **Bac Blanc** (10 questions / 20 min / scored out of 20), shared **Daily Challenge** (5 questions, same paper for everyone today + streak) and **Weakness Drill** (8 questions from your weakest techniques). Per-question grading, per-technique score bars, mistake list with seeds, personal best.
+              * **Review**: prioritized spaced-repetition queue (overdue weak patterns first), next review countdown, weakest techniques, and a **Mistake Autopsy** (repeated patterns, confused tools, order mix-ups).
+              * **Formulas**: offline 33-entry KaTeX formula sheet (limits, growth comparisons, algebra traps, sequences).
+              * **Insights**: XP, levels & ranks (Rookie → Bac Legend), 14 achievements with progress, and a daily study prescription.
+            * **Interactive SymPy CAS Math Sandbox (`Lab` tab)**, **Mental Chain**, **Adversarial Twins**, **Blitz 60s**, **Readiness Gate**, **100% English (LTR)**.
+            * 13 new Python unit tests run in CI for the v3.0 engine.
           files: |
             ${{ steps.prepare_apk.outputs.full_path }}
           draft: false

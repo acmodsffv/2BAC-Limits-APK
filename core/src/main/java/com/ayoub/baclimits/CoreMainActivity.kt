@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Insights
@@ -74,6 +75,7 @@ import com.ayoub.baclimits.ui.components.ResetProgressDialog
 import com.ayoub.baclimits.ui.components.TechniquePickerSheet
 import com.ayoub.baclimits.ui.components.ToolGuideSheet
 import com.ayoub.baclimits.ui.i18n.AppStrings
+import com.ayoub.baclimits.ui.screens.ExamScreen
 import com.ayoub.baclimits.ui.screens.HistoryScreen
 import com.ayoub.baclimits.ui.screens.LabScreen
 import com.ayoub.baclimits.ui.screens.PracticeScreen
@@ -214,6 +216,21 @@ private fun BacLimitsRootApp(viewModel: BacLimitsViewModel) {
                                     onReset = { viewModel.labReset() },
                                     onJumpToStep = { viewModel.labJumpToStep(it) },
                                     onToggleExpectedPlan = { viewModel.toggleLabExpectedPlan() },
+                                    onOpenFullscreen = { viewModel.openFullscreenFormula(it) }
+                                )
+
+                                MainTab.Exam -> ExamScreen(
+                                    ui = ui,
+                                    strings = strings,
+                                    onSelectHubTab = { viewModel.selectExamHubTab(it) },
+                                    onStartExam = { mode, chapter -> viewModel.startExam(mode, chapter) },
+                                    onToggleTool = { viewModel.toggleExamTool(it) },
+                                    onClearTools = { viewModel.clearExamTools() },
+                                    onSubmitAnswer = { viewModel.submitExamAnswer() },
+                                    onNextQuestion = { viewModel.nextExamQuestion() },
+                                    onFinishExam = { viewModel.finishExam() },
+                                    onExitExam = { viewModel.exitExam() },
+                                    onRefreshHub = { viewModel.refreshExamHub() },
                                     onOpenFullscreen = { viewModel.openFullscreenFormula(it) }
                                 )
 
@@ -503,6 +520,13 @@ private fun NativeBottomNav(
                 onClick = { onSelectTab(MainTab.Lab) },
                 icon = { Icon(Icons.Rounded.Science, contentDescription = strings.tabLab) },
                 label = { Text(strings.tabLab, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                colors = itemColors
+            )
+            NavigationBarItem(
+                selected = selectedTab == MainTab.Exam,
+                onClick = { onSelectTab(MainTab.Exam) },
+                icon = { Icon(Icons.Rounded.EmojiEvents, contentDescription = "Bac Arena") },
+                label = { Text("Bac", maxLines = 1, fontWeight = FontWeight.SemiBold) },
                 colors = itemColors
             )
             NavigationBarItem(

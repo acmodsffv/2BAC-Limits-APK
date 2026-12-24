@@ -16,6 +16,10 @@ class LimitsRepository(
         private const val KEY_APP_LANG = "app_lang"
         private const val KEY_APP_CHAPTER = "app_chapter"
         private const val KEY_INSTANT_SIGHT = "instant_sight_mode"
+        private const val KEY_DAILY_COUNT = "daily_done_count"
+        private const val KEY_DAILY_STREAK = "daily_streak"
+        private const val KEY_DAILY_LAST_DATE = "daily_last_date"
+        private const val KEY_BEST_EXAM_SCORE = "best_exam_score"
         private const val DEFAULT_PROFILE = "Ayoub"
     }
 
@@ -311,5 +315,59 @@ class LimitsRepository(
     fun resetProgress(username: String): StudentStats {
         db.resetStudentProgress(username)
         return stats(username)
+    }
+
+    // ==================== v3.0 DAILY CHALLENGE & EXAM RECORDS ====================
+
+    fun getDailyDoneCount(): Int = prefs.getInt(KEY_DAILY_COUNT, 0)
+
+    fun getDailyStreak(): Int = prefs.getInt(KEY_DAILY_STREAK, 0)
+
+    fun getDailyLastDate(): String? = prefs.getString(KEY_DAILY_LAST_DATE, null)
+
+    /**
+     * Record that today's Daily Challenge was finished.
+     * Idempotent for the same calendar day (UTC). Returns (doneCount, streak).
+     */
+    fun recordDailyCompletion(dateStr: String): Pair<Int, Int> {
+        val last = prefs.getString(KEY_DAILY_LAST_DATE, null)
+        if (last == dateStr) {
+            return getDailyDoneCount() to getDailyStreak()
+        }
+        val streak = if (last == previousUtcDay(dateStr)) getDailyStreak() + 1 else 1
+        val count = getDailyDoneCount() + 1
+        prefs.edit()
+            .putString(KEY_DAILY_LAST_DATE, dateStr)
+            .putInt(KEY_DAILY_STREAK, streak)
+            .putInt(KEY_DAILY_COUNT, count)
+            .apply()
+        return count to streak
+    }
+
+    private fun previousUtcDay(dateStr: String): String? {
+        return try {
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            val date = fmt.parse(dateStr) ?: return null
+            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+            cal.time = date
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1)
+            fmt.format(cal.time)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getBestExamScore(): Double? {
+        if (!prefs.contains(KEY_BEST_EXAM_SCORE)) return null
+        return prefs.getFloat(KEY_BEST_EXAM_SCORE, 0f).toDouble()
+    }
+
+    /** Store the best Bac Blanc / Weakness Drill score out of 20 and return the best. */
+    fun recordExamScore(scoreOutOf20: Double): Double {
+        val prev = getBestExamScore() ?: 0.0
+        val best = if (scoreOutOf20 > prev) scoreOutOf20 else prev
+        prefs.edit().putFloat(KEY_BEST_EXAM_SCORE, best.toFloat()).apply()
+        return best
     }
 }

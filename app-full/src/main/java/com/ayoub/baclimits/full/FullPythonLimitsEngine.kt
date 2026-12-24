@@ -5,8 +5,15 @@ import android.util.Log
 import com.ayoub.baclimits.data.CoachInsight
 import com.ayoub.baclimits.data.CurriculumCatalog
 import com.ayoub.baclimits.data.CurriculumEntry
+import com.ayoub.baclimits.data.ExamJsonParser
+import com.ayoub.baclimits.data.ExamPaper
+import com.ayoub.baclimits.data.ExamSummary
 import com.ayoub.baclimits.data.ExerciseData
 import com.ayoub.baclimits.data.FluencyRating
+import com.ayoub.baclimits.data.FormulaItem
+import com.ayoub.baclimits.data.Insights
+import com.ayoub.baclimits.data.MistakeAutopsy
+import com.ayoub.baclimits.data.ReviewPlan
 import com.ayoub.baclimits.data.LimitsJsonParser
 import com.ayoub.baclimits.data.LocalizedMessage
 import com.ayoub.baclimits.data.OfflineLimitsEngine
@@ -345,6 +352,147 @@ class FullPythonLimitsEngine(private val context: Context) : OfflineLimitsEngine
         }
         return LimitsJsonParser.parseSolution(resJson.getJSONObject("solution"))
             ?: throw IllegalStateException("Empty solution payload")
+    }
+
+    // ==================== v3.0 EXAM / REVIEW / INSIGHTS / FORMULAS ====================
+
+    override fun generateExam(
+        mode: String,
+        chapter: String,
+        explicitToken: String?,
+        dateStr: String?,
+        masteryJson: String?,
+        subPatternJson: String?,
+        recentHistoryJson: String?
+    ): ExamPaper {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr(
+            "generate_exam_json",
+            mode,
+            chapter,
+            explicitToken,
+            dateStr,
+            masteryJson,
+            subPatternJson,
+            recentHistoryJson
+        ).toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            val err = resJson.optString("error", "Exam generation error")
+            Log.e(TAG, "generateExam error: $err\n${resJson.optString("traceback")}")
+            throw IllegalStateException(err)
+        }
+        return ExamJsonParser.parseExamPaper(resJson.getJSONObject("paper")) { parseExercise(it) }
+    }
+
+    override fun summarizeExam(
+        chapter: String,
+        itemsJson: String,
+        resultsJson: String,
+        examId: String,
+        mode: String
+    ): ExamSummary {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr(
+            "summarize_exam_json",
+            chapter,
+            itemsJson,
+            resultsJson,
+            examId,
+            mode
+        ).toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            throw IllegalStateException(resJson.optString("error", "Exam summary error"))
+        }
+        return ExamJsonParser.parseExamSummary(resJson.getJSONObject("summary"))
+    }
+
+    override fun getReviewPlan(
+        chapter: String,
+        masteryJson: String,
+        subPatternJson: String,
+        recentHistoryJson: String
+    ): ReviewPlan {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr(
+            "get_review_plan_json",
+            chapter,
+            masteryJson,
+            subPatternJson,
+            recentHistoryJson
+        ).toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            throw IllegalStateException(resJson.optString("error", "Review plan error"))
+        }
+        return ExamJsonParser.parseReviewPlan(resJson.getJSONObject("plan"))
+    }
+
+    override fun getAutopsy(
+        chapter: String,
+        recentHistoryJson: String,
+        toolConfusionsJson: String,
+        orderConfusionsJson: String
+    ): MistakeAutopsy {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr(
+            "get_autopsy_json",
+            chapter,
+            recentHistoryJson,
+            toolConfusionsJson,
+            orderConfusionsJson
+        ).toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            throw IllegalStateException(resJson.optString("error", "Autopsy error"))
+        }
+        return ExamJsonParser.parseAutopsy(resJson.getJSONObject("autopsy"))
+    }
+
+    override fun getInsights(
+        masteryJson: String,
+        subPatternJson: String,
+        recentHistoryJson: String,
+        totalSolved: Int,
+        totalAttempted: Int,
+        currentStreak: Int,
+        bestStreak: Int,
+        dailyDoneCount: Int,
+        dailyStreak: Int,
+        readinessLimitsJson: String?,
+        readinessSequencesJson: String?
+    ): Insights {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr(
+            "get_insights_json",
+            masteryJson,
+            subPatternJson,
+            recentHistoryJson,
+            totalSolved,
+            totalAttempted,
+            currentStreak,
+            bestStreak,
+            dailyDoneCount,
+            dailyStreak,
+            readinessLimitsJson,
+            readinessSequencesJson
+        ).toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            throw IllegalStateException(resJson.optString("error", "Insights error"))
+        }
+        return ExamJsonParser.parseInsights(resJson.getJSONObject("insights"))
+    }
+
+    override fun getFormulaSheet(): List<FormulaItem> {
+        val bridge = requireBridge()
+        val resStr = bridge.callAttr("get_formula_sheet_json").toString()
+        val resJson = JSONObject(resStr)
+        if (resJson.optString("status") != "ok") {
+            throw IllegalStateException(resJson.optString("error", "Formula sheet error"))
+        }
+        return ExamJsonParser.parseFormulaSheet(resJson)
     }
 
     private fun parseExercise(json: JSONObject): ExerciseData {

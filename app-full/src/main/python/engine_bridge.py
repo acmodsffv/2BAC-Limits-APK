@@ -27,6 +27,10 @@ from engine import (
     parse_seed,
 )
 from engine.mental_chain import build_highlighted_latex, build_mental_chain
+from engine.exam import EXAM_MODES, build_exam_paper, summarize_exam
+from engine.review import build_autopsy, build_review_plan
+from engine.insights import build_insights
+from engine.formulas import get_formula_sheet
 from engine.readiness import evaluate_readiness
 from engine.sandbox import (
     apply_sandbox_action,
@@ -487,3 +491,176 @@ def apply_sandbox_action_json(
             "error": str(exc),
             "traceback": traceback.format_exc(),
         })
+
+
+# ==================== v3.0 EXAM, REVIEW, INSIGHTS & FORMULA SHEET BRIDGE ====================
+
+def generate_exam_json(
+    mode: str = "bac_blanc",
+    chapter: str = "limits",
+    explicit_token: str | None = None,
+    date_str: str | None = None,
+    mastery_json: str | None = None,
+    sub_pattern_json: str | None = None,
+    recent_history_json: str | None = None,
+) -> str:
+    """Build a deterministic exam paper (Bac Blanc / Daily Challenge / Weakness Drill)."""
+    try:
+        mastery_rows = _safe_loads(mastery_json, {})
+        sub_rows = _safe_loads(sub_pattern_json, [])
+        hist_rows = _safe_loads(recent_history_json, [])
+        paper = build_exam_paper(
+            mode=mode or "bac_blanc",
+            chapter=chapter or "limits",
+            token=(explicit_token or "").strip() or None,
+            date_str=date_str,
+            mastery_rows=mastery_rows if isinstance(mastery_rows, dict) else {},
+        )
+        exercises = paper.pop("exercises")
+        enriched: list[dict[str, Any]] = []
+        for item, ex in zip(paper["items"], exercises):
+            ex_dict = _enrich_exercise(ex)
+            ex_dict["exam_index"] = item["index"]
+            ex_dict["exam_points"] = item["points"]
+            enriched.append(ex_dict)
+        paper["exercises"] = enriched
+        paper["modes"] = {
+            k: {"question_count": v["question_count"], "duration_sec": v["duration_sec"], "label": v["label_fr"]}
+            for k, v in EXAM_MODES.items()
+        }
+        return json.dumps({"status": "ok", "paper": paper})
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "error": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+
+
+def summarize_exam_json(
+    chapter: str,
+    items_json: str,
+    results_json: str,
+    exam_id: str = "",
+    mode: str = "bac_blanc",
+) -> str:
+    """Aggregate exam answers into a /20 score, per-technique breakdown and advice."""
+    try:
+        items = _safe_loads(items_json, [])
+        results = _safe_loads(results_json, [])
+        summary = summarize_exam(
+            chapter=chapter or "limits",
+            items=items if isinstance(items, list) else [],
+            results=results if isinstance(results, list) else [],
+            exam_id=exam_id or "",
+            mode=mode or "bac_blanc",
+        )
+        return json.dumps({"status": "ok", "summary": summary})
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "error": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+
+
+def get_review_plan_json(
+    chapter: str = "limits",
+    mastery_json: str | None = None,
+    sub_pattern_json: str | None = None,
+    recent_history_json: str | None = None,
+) -> str:
+    """Return the prioritized offline spaced-repetition review queue."""
+    try:
+        mastery_rows = _safe_loads(mastery_json, {})
+        sub_rows = _safe_loads(sub_pattern_json, [])
+        hist_rows = _safe_loads(recent_history_json, [])
+        plan = build_review_plan(
+            chapter=chapter or "limits",
+            mastery_rows=mastery_rows if isinstance(mastery_rows, dict) else {},
+            sub_pattern_rows=sub_rows if isinstance(sub_rows, list) else [],
+            history_rows=hist_rows if isinstance(hist_rows, list) else [],
+        )
+        return json.dumps({"status": "ok", "plan": plan})
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "error": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+
+
+def get_autopsy_json(
+    chapter: str = "limits",
+    recent_history_json: str | None = None,
+    tool_confusions_json: str | None = None,
+    order_confusions_json: str | None = None,
+) -> str:
+    """Diagnose the student's most frequent mistakes and confused tools."""
+    try:
+        hist_rows = _safe_loads(recent_history_json, [])
+        tool_rows = _safe_loads(tool_confusions_json, [])
+        order_rows = _safe_loads(order_confusions_json, [])
+        autopsy = build_autopsy(
+            chapter=chapter or "limits",
+            history_rows=hist_rows if isinstance(hist_rows, list) else [],
+            tool_confusions=tool_rows if isinstance(tool_rows, list) else [],
+            order_confusions=order_rows if isinstance(order_rows, list) else [],
+        )
+        return json.dumps({"status": "ok", "autopsy": autopsy})
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "error": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+
+
+def get_insights_json(
+    mastery_json: str | None = None,
+    sub_pattern_json: str | None = None,
+    recent_history_json: str | None = None,
+    total_solved: int = 0,
+    total_attempted: int = 0,
+    current_streak: int = 0,
+    best_streak: int = 0,
+    daily_done_count: int = 0,
+    daily_streak: int = 0,
+    readiness_limits_json: str | None = None,
+    readiness_sequences_json: str | None = None,
+) -> str:
+    """Compute XP, level, rank, achievements and a short study prescription."""
+    try:
+        mastery_rows = _safe_loads(mastery_json, {})
+        sub_rows = _safe_loads(sub_pattern_json, [])
+        hist_rows = _safe_loads(recent_history_json, [])
+        rd_lim = _safe_loads(readiness_limits_json, None)
+        rd_seq = _safe_loads(readiness_sequences_json, None)
+        insights = build_insights(
+            mastery_rows=mastery_rows if isinstance(mastery_rows, dict) else {},
+            sub_pattern_rows=sub_rows if isinstance(sub_rows, list) else [],
+            recent_history=hist_rows if isinstance(hist_rows, list) else [],
+            total_solved=int(total_solved or 0),
+            total_attempted=int(total_attempted or 0),
+            current_streak=int(current_streak or 0),
+            best_streak=int(best_streak or 0),
+            daily_done_count=int(daily_done_count or 0),
+            daily_streak=int(daily_streak or 0),
+            readiness_limits=rd_lim if isinstance(rd_lim, dict) else None,
+            readiness_sequences=rd_seq if isinstance(rd_seq, dict) else None,
+        )
+        return json.dumps({"status": "ok", "insights": insights})
+    except Exception as exc:
+        return json.dumps({
+            "status": "error",
+            "error": str(exc),
+            "traceback": traceback.format_exc(),
+        })
+
+
+def get_formula_sheet_json() -> str:
+    """Return the offline KaTeX formula sheet for both chapters."""
+    try:
+        return json.dumps(get_formula_sheet())
+    except Exception as exc:
+        return json.dumps({"status": "error", "error": str(exc)})

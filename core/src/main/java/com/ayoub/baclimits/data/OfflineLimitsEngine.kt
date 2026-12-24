@@ -83,6 +83,56 @@ interface OfflineLimitsEngine {
         optionId: String = "",
         optionPayloadJson: String = "{}"
     ): SandboxStepResult
+
+    // ==================== v3.0 EXAM / REVIEW / INSIGHTS / FORMULAS ====================
+
+    fun generateExam(
+        mode: String = "bac_blanc",
+        chapter: String = "limits",
+        explicitToken: String? = null,
+        dateStr: String? = null,
+        masteryJson: String? = null,
+        subPatternJson: String? = null,
+        recentHistoryJson: String? = null
+    ): ExamPaper
+
+    fun summarizeExam(
+        chapter: String,
+        itemsJson: String,
+        resultsJson: String,
+        examId: String = "",
+        mode: String = "bac_blanc"
+    ): ExamSummary
+
+    fun getReviewPlan(
+        chapter: String,
+        masteryJson: String,
+        subPatternJson: String,
+        recentHistoryJson: String
+    ): ReviewPlan
+
+    fun getAutopsy(
+        chapter: String,
+        recentHistoryJson: String,
+        toolConfusionsJson: String,
+        orderConfusionsJson: String
+    ): MistakeAutopsy
+
+    fun getInsights(
+        masteryJson: String,
+        subPatternJson: String,
+        recentHistoryJson: String,
+        totalSolved: Int,
+        totalAttempted: Int,
+        currentStreak: Int,
+        bestStreak: Int,
+        dailyDoneCount: Int,
+        dailyStreak: Int,
+        readinessLimitsJson: String?,
+        readinessSequencesJson: String?
+    ): Insights
+
+    fun getFormulaSheet(): List<FormulaItem>
 }
 
 object OfflineLimitsEngineHolder {
